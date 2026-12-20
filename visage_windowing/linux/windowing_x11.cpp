@@ -1486,6 +1486,12 @@ namespace visage {
   // in-app drag must never find a mark on its window: its source sends there, and the window's creator (the host) never answers itself.
   // An unknown pid counts as foreign. No owner (the drag ended) unmarks: the default is unmarked, so a host's own drag never races a
   // mark; a foreign drag is marked from its owner change on (a source that looks before this is pumped finds no mark: the race).
+  //
+  // THE PID NAMESPACE CAVEAT (not handled): _NET_WM_PID is what the owner's client wrote, a pid in ITS namespace, while the walk reads ours
+  // (/proc). In a sandbox (a flatpak host) the host's own processes share our namespace, so its own drags compare right; a foreign source
+  // outside the sandbox writes a host pid, which can collide with a small sandbox ancestor's pid (1, 2, ...) and read as "own", leaving the
+  // container unmarked for it (the safe side: no jam, only a missed drop). Comparing only when the owner's namespace is ours would need the
+  // owner's /proc/<pid>/ns/pid, which a sandbox cannot see for an outside pid; it is not attempted.
   void WindowX11::handleDragOwner(::Window owner) {
     bool mark = false;
     std::string why;
