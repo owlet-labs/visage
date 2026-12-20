@@ -1539,7 +1539,8 @@ namespace visage {
   // FEATHERS: A DRAG BEGAN OR ENDED (the XdndSelection owner changed). The host's container is marked as a drop target only for a FOREIGN
   // source: one whose process is not this one nor one of its ancestors (a host's main process sits above its plugin host). A host's own
   // in-app drag must never find a mark on its window: its source sends there, and the window's creator (the host) never answers itself.
-  // An unknown pid counts as foreign. No owner (the drag ended) unmarks: the default is unmarked, so a host's own drag never races a
+  // An UNKNOWN pid leaves it unmarked: a mark is made only for a pid known AND known not to be ours or an ancestor's, so an owner
+  // nothing can identify fails safe (a missed drop, never a jam). No owner (the drag ended) unmarks: the default is unmarked, so a host's own drag never races a
   // mark; a foreign drag is marked from its owner change on (a source that looks before this is pumped finds no mark: the race).
   //
   // THE PID NAMESPACE CAVEAT (not handled): _NET_WM_PID is what the owner's client wrote, a pid in ITS namespace, while the walk reads ours
@@ -1557,8 +1558,8 @@ namespace visage {
       ::Window client = 0;
       const int pid = pidOfClient(owner, &client);
       const bool own = pid > 0 && pidIsSelfOrAncestor(pid, static_cast<int>(getpid()), [](int p) { return parentPidFromProc(p); });
-      mark = !own;
-      why = pid <= 0 ? "unknown pid: foreign" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
+      mark = pid > 0 && !own;
+      why = pid <= 0 ? "unknown pid: left unmarked" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
       why = "owner 0x" + toHex(owner) + " client window 0x" + toHex(client) + " pid " + (pid > 0 ? std::to_string(pid) : std::string("unknown")) + ": " + why;
     }
     setContainerMarks(mark);
