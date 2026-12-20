@@ -1422,8 +1422,28 @@ namespace visage {
     XSync(display, False);
     XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
     if (on) {
-      XChangeProperty(display, parent_handle_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
-      XChangeProperty(display, parent_handle_, x11_->dndProxy(), XA_WINDOW, 32, PropModeReplace, (unsigned char*)&window_handle_, 1);
+      // A CONTAINER THE HOST MARKED ITSELF (its own XdndAware, a proxy to a window of its own) is the host's: left as it is. Marked only when
+      // it carries no XdndAware, or a proxy that already names this window.
+      Atom type = None;
+      int format = 0;
+      unsigned long n = 0, after = 0;
+      unsigned char* data = nullptr;
+      const bool aware = XGetWindowProperty(display, parent_handle_, x11_->dndAware(), 0, 1, False, XA_ATOM, &type, &format, &n, &after, &data) ==
+                             Success && data != nullptr && n == 1;
+      if (data)
+        XFree(data);
+      const ::Window proxy = dragDropProxy(parent_handle_);
+      if (!aware || proxy == window_handle_) {
+        XChangeProperty(display, parent_handle_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
+        XChangeProperty(display, parent_handle_, x11_->dndProxy(), XA_WINDOW, 32, PropModeReplace, (unsigned char*)&window_handle_, 1);
+      }
+      else {
+        container_marked_ = false; // not ours to mark or to clear
+        if (dragDropTraced()) {
+          std::string line = "xdnd host container 0x" + toHex(parent_handle_) + " carries its own marks (proxy 0x" + toHex(proxy) + "): left as they are";
+          traceDragDrop(line.c_str());
+        }
+      }
     }
     else if (dragDropProxy(parent_handle_) == window_handle_) {
       XDeleteProperty(display, parent_handle_, x11_->dndAware());
