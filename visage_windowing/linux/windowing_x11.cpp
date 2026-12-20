@@ -1454,14 +1454,19 @@ namespace visage {
   }
 
   // FEATHERS: THE PROCESS BEHIND A WINDOW'S CLIENT: a window of the same client (the same id with the resource mask cleared) that carries
-  // _NET_WM_PID, found from the root down. The mask is the server's, the same for every client, so this connection's own serves. 0 for none.
-  int WindowX11::pidOfClient(::Window window) const {
+  // _NET_WM_PID. The window manager's _NET_CLIENT_LIST on the root is read first (one round trip); only without it, the tree is walked,
+  // hard-bounded. The mask is the server's, the same for every client, so this connection's own serves: Xlib keeps it as resource_mask,
+  // reached through the opaque _XPrivDisplay (private4; Xlibint.h orders resource_base, resource_mask, resource_id). `client` is set to the window whose pid was read. 0 for none.
+  int WindowX11::pidOfClient(::Window window, ::Window* client) const {
     ::Display* display = x11_->display();
+    if (client)
+      *client = 0;
     if (display == nullptr || window == 0)
       return 0;
-    const unsigned long mask = static_cast<unsigned long>(((_XPrivDisplay)display)->private5); // Xlib's resource_mask
+    const unsigned long mask = static_cast<unsigned long>(((_XPrivDisplay)display)->private4); // Xlib's resource_mask (private3 is resource_base, private5 resource_id)
     const unsigned long base = window & ~mask;
     const Atom netWmPid = XInternAtom(display, "_NET_WM_PID", False);
+    const Atom clientList = XInternAtom(display, "_NET_CLIENT_LIST", False);
     const auto pidOn = [&](::Window w) -> int {
       Atom type = None;
       int format = 0;
@@ -1474,30 +1479,60 @@ namespace visage {
         XFree(data);
       return pid;
     };
-    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
-    int found = pidOn(window);
-    std::vector<::Window> frontier { x11_->rootWindow() };
-    int visited = 0;
-    for (int depth = 0; depth < 6 && found == 0 && !frontier.empty(); ++depth) {
-      std::vector<::Window> next;
-      for (::Window w : frontier) {
-        ::Window root = 0, parent = 0;
-        ::Window* kids = nullptr;
-        unsigned int count = 0;
-        if (XQueryTree(display, w, &root, &parent, &kids, &count) == 0)
-          continue;
-        for (unsigned int i = 0; i < count && found == 0 && visited < 8192; ++i, ++visited) {
-          if ((kids[i] & ~mask) == base)
-            found = pidOn(kids[i]);
-          next.push_back(kids[i]);
+    std::vector<::Window> candidates;
+    bool listed = false;
+    {
+      Atom type = None;
+      int format = 0;
+      unsigned long n = 0, after = 0;
+      unsigned char* data = nullptr;
+      if (XGetWindowProperty(display, x11_->rootWindow(), clientList, 0, 4096, False, XA_WINDOW, &type, &format, &n, &after, &data) == Success &&
+          data && format == 32) {
+        listed = true;
+        const ::Window* ids = reinterpret_cast<const ::Window*>(data);
+        for (unsigned long k = 0; k < n; ++k) {
+          if ((ids[k] & ~mask) == base)
+            candidates.push_back(ids[k]);
         }
-        if (kids)
-          XFree(kids);
       }
-      frontier.swap(next);
+      if (data)
+        XFree(data);
+    }
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    int found = 0;
+    ::Window from = 0;
+    if ((found = pidOn(window)) != 0)
+      from = window;
+    for (size_t k = 0; found == 0 && k < candidates.size(); ++k) {
+      if ((found = pidOn(candidates[k])) != 0)
+        from = candidates[k];
+    }
+    if (found == 0 && !listed) { // no window manager list: the tree, at most 512 windows
+      std::vector<::Window> frontier { x11_->rootWindow() };
+      int visited = 0;
+      for (int depth = 0; depth < 6 && found == 0 && !frontier.empty() && visited < 512; ++depth) {
+        std::vector<::Window> next;
+        for (::Window w : frontier) {
+          ::Window root = 0, parent = 0;
+          ::Window* kids = nullptr;
+          unsigned int count = 0;
+          if (XQueryTree(display, w, &root, &parent, &kids, &count) == 0)
+            continue;
+          for (unsigned int i = 0; i < count && found == 0 && visited < 512; ++i, ++visited) {
+            if ((kids[i] & ~mask) == base && (found = pidOn(kids[i])) != 0)
+              from = kids[i];
+            next.push_back(kids[i]);
+          }
+          if (kids)
+            XFree(kids);
+        }
+        frontier.swap(next);
+      }
     }
     XSync(display, False);
     XSetErrorHandler(previous);
+    if (client)
+      *client = from;
     return found;
   }
 
@@ -1519,11 +1554,12 @@ namespace visage {
       why = "no drag (owner None)";
     }
     else {
-      const int pid = pidOfClient(owner);
+      ::Window client = 0;
+      const int pid = pidOfClient(owner, &client);
       const bool own = pid > 0 && pidIsSelfOrAncestor(pid, static_cast<int>(getpid()), [](int p) { return parentPidFromProc(p); });
       mark = !own;
       why = pid <= 0 ? "unknown pid: foreign" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
-      why = "owner 0x" + toHex(owner) + " pid " + std::to_string(pid) + ": " + why;
+      why = "owner 0x" + toHex(owner) + " client window 0x" + toHex(client) + " pid " + (pid > 0 ? std::to_string(pid) : std::string("unknown")) + ": " + why;
     }
     setContainerMarks(mark);
     if (dragDropTraced()) {

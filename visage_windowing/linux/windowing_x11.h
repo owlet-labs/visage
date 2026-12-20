@@ -386,7 +386,7 @@ namespace visage {
     bool container_marked_ = false; // what the last drag owner decided
     void setContainerMarks(bool on);
     void handleDragOwner(::Window owner);
-    int pidOfClient(::Window window) const;
+    int pidOfClient(::Window window, ::Window* client = nullptr) const;
     std::string drag_drop_data_;
     int drag_drop_target_x_ = 0;
     int drag_drop_target_y_ = 0;
