@@ -152,6 +152,55 @@ namespace visage {
     return false;
   }
 
+  // FEATHERS: THE XDND TRACE (see `setDragDropTrace`). An atom's name, and the types a source offers: the three in XdndEnter, or its whole
+  // XdndTypeList when bit 0 of data.l[1] says it has more.
+  static std::string toHex(unsigned long value) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    do {
+      out.insert(out.begin(), kHex[value & 0xf]);
+      value >>= 4;
+    } while (value);
+    return out;
+  }
+
+  static std::string atomName(Display* display, Atom atom) {
+    if (atom == None)
+      return "None";
+    char* name = XGetAtomName(display, atom);
+    std::string out = name ? name : "?";
+    if (name)
+      XFree(name);
+    return out;
+  }
+
+  static std::string offeredTypes(Display* display, const XClientMessageEvent& enter, Atom type_list) {
+    std::string out;
+    if (enter.data.l[1] & 1) {
+      Atom actual_type = None;
+      int actual_format = 0;
+      unsigned long count = 0, bytes_after = 0;
+      unsigned char* data = nullptr;
+      XGetWindowProperty(display, static_cast<::Window>(enter.data.l[0]), type_list, 0, 64, False, XA_ATOM, &actual_type,
+                         &actual_format, &count, &bytes_after, &data);
+      if (data && actual_format == 32) {
+        const Atom* atoms = reinterpret_cast<const Atom*>(data);
+        for (unsigned long i = 0; i < count; ++i)
+          out += (out.empty() ? "" : ",") + atomName(display, atoms[i]);
+      }
+      else
+        out = "(XdndTypeList unreadable)";
+      if (data)
+        XFree(data);
+      return out;
+    }
+    for (int i = 2; i <= 4; ++i) {
+      if (enter.data.l[i] != None)
+        out += (out.empty() ? "" : ",") + atomName(display, static_cast<Atom>(enter.data.l[i]));
+    }
+    return out;
+  }
+
   static Atom takeWindowProperty(Display* display, ::Window window, Atom property, std::string& data) {
     Atom type = None;
     int format = 0;
@@ -2059,6 +2108,15 @@ namespace visage {
     case ClientMessage: {
       if (event.xclient.message_type == x11_->dndEnter()) {
         X11Connection::DisplayLock lock(x11_);
+        if (dragDropTraced()) {
+          std::string line = "xdnd enter to=0x" + toHex(event.xclient.window) + " source=0x" +
+                             toHex(static_cast<unsigned long>(event.xclient.data.l[0])) +
+                             " version=" + std::to_string((event.xclient.data.l[1] >> 24) & 0xff) +
+                             " types=" + offeredTypes(x11_->display(), event.xclient, XInternAtom(x11_->display(), "XdndTypeList", False)) +
+                             " asking=text/uri-list";
+          traceDragDrop(line.c_str());
+        }
+        drag_drop_traced_position_.clear();
         drag_drop_files_.clear();
         drag_drop_incremental_ = false;
         drag_drop_data_.clear();
@@ -2068,10 +2126,16 @@ namespace visage {
         sendDragDropStatus(event.xclient.window, event.xclient.data.l[0], false);
       }
       else if (event.xclient.message_type == x11_->dndLeave()) {
+        traceDragDrop("xdnd leave");
         handleFileDragLeave();
       }
       else if (event.xclient.message_type == x11_->dndDrop()) {
         bool success = handleFileDrop(drag_drop_target_x_, drag_drop_target_y_, drag_drop_files_);
+        if (dragDropTraced()) {
+          std::string line = "xdnd drop at=" + std::to_string(drag_drop_target_x_) + "," + std::to_string(drag_drop_target_y_) +
+                             " files=" + std::to_string(drag_drop_files_.size()) + (success ? " taken" : " refused");
+          traceDragDrop(line.c_str());
+        }
         sendDragDropFinished(event.xclient.window, event.xclient.data.l[0], success);
       }
       else if (event.xclient.message_type == x11_->dndPosition()) {
@@ -2084,6 +2148,17 @@ namespace visage {
         drag_drop_target_x_ = static_cast<short>(event.xclient.data.l[2] >> 16) - win_x;
         drag_drop_target_y_ = static_cast<short>(event.xclient.data.l[2] & 0xffff) - win_y;
         bool accepts = handleFileDrag(drag_drop_target_x_, drag_drop_target_y_, drag_drop_files_);
+        if (dragDropTraced()) {
+          // ONE LINE PER CHANGE, not per motion: the window it came to, whether the data has arrived, and what we answered.
+          std::string line = "xdnd position to=0x" + toHex(event.xclient.window) + " files=" + std::to_string(drag_drop_files_.size()) +
+                             " status=" + (accepts ? "accept(copy)" : "refuse(none)");
+          if (line != drag_drop_traced_position_) {
+            drag_drop_traced_position_ = line;
+            line += " at=" + std::to_string(drag_drop_target_x_) + "," + std::to_string(drag_drop_target_y_) +
+                    (accepts ? " (a frame takes the files)" : drag_drop_files_.empty() ? " (no file list has arrived)" : " (no frame here takes them)");
+            traceDragDrop(line.c_str());
+          }
+        }
         sendDragDropStatus(event.xclient.window, event.xclient.data.l[0], accepts);
       }
       else if (event.xclient.message_type == x11_->dndStatus()) {
@@ -2115,6 +2190,15 @@ namespace visage {
         drag_drop_incremental_ = type == x11_->incr();
         if (!drag_drop_incremental_ && type != None)
           setDragDropFiles(uri_list);
+        if (dragDropTraced()) {
+          std::string line = "xdnd data type=" + atomName(x11_->display(), type) + " bytes=" + std::to_string(uri_list.size()) +
+                             " files=" + std::to_string(drag_drop_files_.size()) +
+                             (drag_drop_files_.empty() ? std::string() : " first=" + drag_drop_files_.front());
+          traceDragDrop(line.c_str());
+        }
+      }
+      else if (event.xselection.selection == x11_->dndSelection() && dragDropTraced()) {
+        traceDragDrop("xdnd data refused: the source gave no text/uri-list (property None)");
       }
       break;
     }
@@ -2131,6 +2215,11 @@ namespace visage {
       if (chunk.empty()) {
         drag_drop_incremental_ = false;
         setDragDropFiles(drag_drop_data_);
+        if (dragDropTraced()) {
+          std::string line = "xdnd data (incremental) bytes=" + std::to_string(drag_drop_data_.size()) +
+                             " files=" + std::to_string(drag_drop_files_.size());
+          traceDragDrop(line.c_str());
+        }
         drag_drop_data_.clear();
       }
       else

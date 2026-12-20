@@ -34,6 +34,14 @@
 #include <vector>
 
 namespace visage {
+  /// FEATHERS: A DRAG-AND-DROP TRACE. When set, a platform backend that speaks a drag protocol (X11's XDND) reports each step as one line: what a
+  /// source offered, what this window answered, what data arrived. Called on the thread the window's events are handled on; `line` lives for the call.
+  using DragDropTrace = void (*)(void* context, const char* line);
+  void setDragDropTrace(DragDropTrace trace, void* context);
+  /// Report one line through the trace, if one is set.
+  void traceDragDrop(const char* line);
+  bool dragDropTraced();
+
   class Window {
   public:
     static constexpr float kDefaultDpi = 96.0f;

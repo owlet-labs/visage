@@ -378,6 +378,7 @@ namespace visage {
     DragDropOutState drag_drop_out_state_;
     std::vector<std::string> drag_drop_files_;
     bool drag_drop_incremental_ = false;
+    std::string drag_drop_traced_position_; // FEATHERS: the last Position line traced (one line per change)
     std::string drag_drop_data_;
     int drag_drop_target_x_ = 0;
     int drag_drop_target_y_ = 0;

@@ -25,6 +25,25 @@
 #include "visage_utils/time_utils.h"
 
 namespace visage {
+  namespace {
+    DragDropTrace g_drag_drop_trace = nullptr;
+    void* g_drag_drop_trace_context = nullptr;
+  }
+
+  void setDragDropTrace(DragDropTrace trace, void* context) {
+    g_drag_drop_trace = trace;
+    g_drag_drop_trace_context = context;
+  }
+
+  void traceDragDrop(const char* line) {
+    if (g_drag_drop_trace)
+      g_drag_drop_trace(g_drag_drop_trace_context, line);
+  }
+
+  bool dragDropTraced() {
+    return g_drag_drop_trace != nullptr;
+  }
+
   Window::Window() {
     Thread::setAsMainThread();
   }
