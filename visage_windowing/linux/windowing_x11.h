@@ -362,6 +362,8 @@ namespace visage {
 
     ::Window dragDropTarget() const;
     ::Window dragDropProxy(::Window window) const;
+    // FEATHERS: move an embedded window into another container (or out to the root with 0), the parent it filters its events by following it.
+    void reparent(void* parent_handle) override;
     ::Window dragDropReceiver(::Window target) const;
 
     void sendDragDropEnter(::Window source, ::Window target) const;

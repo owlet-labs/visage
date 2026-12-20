@@ -1361,6 +1361,51 @@ namespace visage {
     NativeWindowLookup::instance().addWindow(this);
   }
 
+  // FEATHERS: errors from a container the host has already destroyed are expected while moving out of it, and must not reach the
+  // default handler (which exits).
+  static int ignoreReparentError(Display*, XErrorEvent*) {
+    return 0;
+  }
+
+  // FEATHERS: THE EMBEDDED WINDOW MOVES, AND WHAT IT KNOWS OF ITS CONTAINER MOVES WITH IT. Events are dispatched by `parent_handle_`
+  // (processPluginFdEvents), and an XDND source addresses the container, so a window moved by a bare XReparentWindow kept filtering
+  // by the container it was BUILT into: after a reopen into a new one, every drag message was dropped unseen and no XdndStatus was
+  // ever sent, so a source waiting for one held the pointer. Here the old container's marks go (only while they still name this
+  // window), StructureNotify follows (its size is the one followed), and the new container is marked XdndAware with this window as
+  // its proxy. A null parent moves the window out to the root, unmapped, and leaves no container marked.
+  void WindowX11::reparent(void* parent_handle) {
+    X11Connection::DisplayLock lock(x11_);
+    ::Display* display = x11_->display();
+    if (display == nullptr || window_handle_ == 0)
+      return;
+    XSync(display, False);
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    const ::Window next = (::Window)parent_handle;
+    if (parent_handle_ && parent_handle_ != next) {
+      if (dragDropProxy(parent_handle_) == window_handle_) {
+        XDeleteProperty(display, parent_handle_, x11_->dndAware());
+        XDeleteProperty(display, parent_handle_, x11_->dndProxy());
+      }
+      XSelectInput(display, parent_handle_, NoEventMask);
+    }
+    if (next) {
+      XSelectInput(display, next, StructureNotifyMask);
+      XChangeProperty(display, next, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
+      XChangeProperty(display, next, x11_->dndProxy(), XA_WINDOW, 32, PropModeReplace, (unsigned char*)&window_handle_, 1);
+      XChangeProperty(display, window_handle_, x11_->dndProxy(), XA_WINDOW, 32, PropModeReplace,
+                      (unsigned char*)&window_handle_, 1);
+      XReparentWindow(display, window_handle_, next, 0, 0);
+      XMapWindow(display, window_handle_);
+    }
+    else {
+      XUnmapWindow(display, window_handle_);
+      XReparentWindow(display, window_handle_, x11_->rootWindow(), 0, 0);
+    }
+    parent_handle_ = next;
+    XSync(display, False);
+    XSetErrorHandler(previous);
+  }
+
   WindowX11::~WindowX11() {
     NativeWindowLookup::instance().removeWindow(this);
     if (last_active_window_ == this)
