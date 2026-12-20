@@ -1562,6 +1562,7 @@ namespace visage {
     else {
       XUnmapWindow(display, window_handle_);
       XReparentWindow(display, window_handle_, x11_->rootWindow(), 0, 0);
+      container_marked_ = false; // detached: whatever drag marked the last container, the next container starts unmarked
     }
     parent_handle_ = next;
     XSync(display, False);
