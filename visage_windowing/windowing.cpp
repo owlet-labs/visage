@@ -24,6 +24,10 @@
 #include "visage_utils/thread_utils.h"
 #include "visage_utils/time_utils.h"
 
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <string>
 namespace visage {
   namespace {
     DragDropTrace g_drag_drop_trace = nullptr;
@@ -42,6 +46,50 @@ namespace visage {
 
   bool dragDropTraced() {
     return g_drag_drop_trace != nullptr;
+  }
+
+  namespace {
+    bool g_xfixes_disabled_for_test = false;
+  }
+  void setXFixesDisabledForTest(bool disabled) {
+    g_xfixes_disabled_for_test = disabled;
+  }
+  bool xfixesDisabledForTest() {
+    return g_xfixes_disabled_for_test;
+  }
+
+  bool pidIsSelfOrAncestor(int pid, int self, const std::function<int(int)>& parentOf, int limit) {
+    if (pid <= 0)
+      return false;
+    int at = self;
+    for (int step = 0; step <= limit && at > 0; ++step) {
+      if (at == pid)
+        return true;
+      const int up = parentOf ? parentOf(at) : 0;
+      if (up == at)
+        return false;
+      at = up;
+    }
+    return false;
+  }
+
+  int parentPidFromProc(int pid, const char* procRoot) {
+    if (pid <= 0 || procRoot == nullptr)
+      return 0;
+    std::string path = std::string(procRoot) + "/" + std::to_string(pid) + "/status";
+    FILE* file = std::fopen(path.c_str(), "r");
+    if (file == nullptr)
+      return 0;
+    char line[256];
+    int parent = 0;
+    while (std::fgets(line, sizeof line, file) != nullptr) {
+      if (std::strncmp(line, "PPid:", 5) == 0) {
+        parent = std::atoi(line + 5);
+        break;
+      }
+    }
+    std::fclose(file);
+    return parent;
   }
 
   Window::Window() {

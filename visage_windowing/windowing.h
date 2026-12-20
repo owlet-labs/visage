@@ -41,6 +41,15 @@ namespace visage {
   /// Report one line through the trace, if one is set.
   void traceDragDrop(const char* line);
   bool dragDropTraced();
+  /// FEATHERS: WHETHER `pid` IS `self` OR ONE OF ITS ANCESTORS, walking `parentOf` (a pid's parent, 0 or itself when there is none) up from
+  /// `self`, at most `limit` steps. Pure: the caller hands in the reader (/proc/<pid>/status's PPid on Linux; a table in a test).
+  bool pidIsSelfOrAncestor(int pid, int self, const std::function<int(int)>& parentOf, int limit = 64);
+  /// FEATHERS: TEST ONLY: windows built while this is set act as if XFixes were missing (no owner watch, so the host's container is never
+  /// marked: the safe side).
+  void setXFixesDisabledForTest(bool disabled);
+  bool xfixesDisabledForTest();
+  /// FEATHERS: a pid's parent from /proc/<pid>/status (0 when it cannot be read). `procRoot` is "/proc" outside a test.
+  int parentPidFromProc(int pid, const char* procRoot = "/proc");
 
   class Window {
   public:

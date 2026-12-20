@@ -381,6 +381,12 @@ namespace visage {
     std::vector<std::string> drag_drop_files_;
     bool drag_drop_incremental_ = false;
     std::string drag_drop_traced_position_; // FEATHERS: the last Position line traced (one line per change)
+    // FEATHERS: THE HOST'S CONTAINER IS MARKED AS AN XDND TARGET ONLY FOR A FOREIGN DRAG (see `handleDragOwner`).
+    int fixes_event_base_ = -1;     // XFixes' event base on this connection, -1 without XFixes
+    bool container_marked_ = false; // what the last drag owner decided
+    void setContainerMarks(bool on);
+    void handleDragOwner(::Window owner);
+    int pidOfClient(::Window window) const;
     std::string drag_drop_data_;
     int drag_drop_target_x_ = 0;
     int drag_drop_target_y_ = 0;

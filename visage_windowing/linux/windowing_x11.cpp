@@ -154,6 +154,35 @@ namespace visage {
 
   // FEATHERS: THE XDND TRACE (see `setDragDropTrace`). An atom's name, and the types a source offers: the three in XdndEnter, or its whole
   // XdndTypeList when bit 0 of data.l[1] says it has more.
+  // FEATHERS: XFIXES, LOADED AT RUN TIME (the build links no libXfixes; a system without it keeps the container unmarked, as before).
+  struct FixesSelectionNotify { // XFixesSelectionNotifyEvent of Xfixes.h, which the build does not need to have
+    int type;
+    unsigned long serial;
+    Bool send_event;
+    Display* display;
+    ::Window window;
+    int subtype;
+    ::Window owner;
+    Atom selection;
+    Time timestamp;
+    Time selection_timestamp;
+  };
+  struct FixesApi {
+    Bool (*queryExtension)(Display*, int*, int*) = nullptr;
+    void (*selectSelectionInput)(Display*, ::Window, Atom, unsigned long) = nullptr;
+  };
+  static const FixesApi& fixesApi() {
+    static const FixesApi api = [] {
+      FixesApi out;
+      if (void* lib = dlopen("libXfixes.so.3", RTLD_LAZY | RTLD_LOCAL)) {
+        out.queryExtension = reinterpret_cast<Bool (*)(Display*, int*, int*)>(dlsym(lib, "XFixesQueryExtension"));
+        out.selectSelectionInput = reinterpret_cast<void (*)(Display*, ::Window, Atom, unsigned long)>(dlsym(lib, "XFixesSelectSelectionInput"));
+      }
+      return out;
+    }();
+    return api;
+  }
+
   static std::string toHex(unsigned long value) {
     static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
@@ -1351,6 +1380,17 @@ namespace visage {
     XReparentWindow(display, window_handle_, parent_handle_, 0, 0);
 
     XSelectInput(display, window_handle_, kEventMask);
+    // FEATHERS: TOLD WHEN A DRAG BEGINS OR ENDS (the XdndSelection owner), to mark the host's container for a foreign drag only.
+    {
+      const FixesApi& fixes = fixesApi();
+      int event_base = 0, error_base = 0;
+      if (!xfixesDisabledForTest() && fixes.queryExtension && fixes.selectSelectionInput && fixes.queryExtension(display, &event_base, &error_base)) {
+        fixes_event_base_ = event_base;
+        // XFixesSetSelectionOwnerNotifyMask | SelectionWindowDestroyNotifyMask | SelectionClientCloseNotifyMask: a drag ends when its owner
+        // gives the selection up, or its window or its client goes, and the last two say nothing through the first.
+        fixes.selectSelectionInput(display, window_handle_, x11_->dndSelection(), (1L << 0) | (1L << 1) | (1L << 2));
+      }
+    }
     XFlush(display);
 
     timer_microseconds_ = refreshMicroseconds(monitor_info_);
@@ -1373,6 +1413,99 @@ namespace visage {
   // ever sent, so a source waiting for one held the pointer. Here the old container's marks go (only while they still name this
   // window), StructureNotify follows (its size is the one followed), and no container is marked: drops reach this window by its own
   // XdndAware and its XdndProxy naming itself. A null parent moves the window out to the root, unmapped.
+  // FEATHERS: MARK OR UNMARK THE CONTAINER (XdndAware, and an XdndProxy naming this window); an unmark touches only marks that name us.
+  void WindowX11::setContainerMarks(bool on) {
+    container_marked_ = on;
+    ::Display* display = x11_->display();
+    if (display == nullptr || parent_handle_ == 0 || window_handle_ == 0)
+      return;
+    XSync(display, False);
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    if (on) {
+      XChangeProperty(display, parent_handle_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
+      XChangeProperty(display, parent_handle_, x11_->dndProxy(), XA_WINDOW, 32, PropModeReplace, (unsigned char*)&window_handle_, 1);
+    }
+    else if (dragDropProxy(parent_handle_) == window_handle_) {
+      XDeleteProperty(display, parent_handle_, x11_->dndAware());
+      XDeleteProperty(display, parent_handle_, x11_->dndProxy());
+    }
+    XSync(display, False);
+    XSetErrorHandler(previous);
+  }
+
+  // FEATHERS: THE PROCESS BEHIND A WINDOW'S CLIENT: a window of the same client (the same id with the resource mask cleared) that carries
+  // _NET_WM_PID, found from the root down. The mask is the server's, the same for every client, so this connection's own serves. 0 for none.
+  int WindowX11::pidOfClient(::Window window) const {
+    ::Display* display = x11_->display();
+    if (display == nullptr || window == 0)
+      return 0;
+    const unsigned long mask = static_cast<unsigned long>(((_XPrivDisplay)display)->private5); // Xlib's resource_mask
+    const unsigned long base = window & ~mask;
+    const Atom netWmPid = XInternAtom(display, "_NET_WM_PID", False);
+    const auto pidOn = [&](::Window w) -> int {
+      Atom type = None;
+      int format = 0;
+      unsigned long n = 0, after = 0;
+      unsigned char* data = nullptr;
+      int pid = 0;
+      if (XGetWindowProperty(display, w, netWmPid, 0, 1, False, XA_CARDINAL, &type, &format, &n, &after, &data) == Success && data && n == 1)
+        pid = static_cast<int>(*reinterpret_cast<const unsigned long*>(data));
+      if (data)
+        XFree(data);
+      return pid;
+    };
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    int found = pidOn(window);
+    std::vector<::Window> frontier { x11_->rootWindow() };
+    int visited = 0;
+    for (int depth = 0; depth < 6 && found == 0 && !frontier.empty(); ++depth) {
+      std::vector<::Window> next;
+      for (::Window w : frontier) {
+        ::Window root = 0, parent = 0;
+        ::Window* kids = nullptr;
+        unsigned int count = 0;
+        if (XQueryTree(display, w, &root, &parent, &kids, &count) == 0)
+          continue;
+        for (unsigned int i = 0; i < count && found == 0 && visited < 8192; ++i, ++visited) {
+          if ((kids[i] & ~mask) == base)
+            found = pidOn(kids[i]);
+          next.push_back(kids[i]);
+        }
+        if (kids)
+          XFree(kids);
+      }
+      frontier.swap(next);
+    }
+    XSync(display, False);
+    XSetErrorHandler(previous);
+    return found;
+  }
+
+  // FEATHERS: A DRAG BEGAN OR ENDED (the XdndSelection owner changed). The host's container is marked as a drop target only for a FOREIGN
+  // source: one whose process is not this one nor one of its ancestors (a host's main process sits above its plugin host). A host's own
+  // in-app drag must never find a mark on its window: its source sends there, and the window's creator (the host) never answers itself.
+  // An unknown pid counts as foreign. No owner (the drag ended) unmarks: the default is unmarked, so a host's own drag never races a
+  // mark; a foreign drag is marked from its owner change on (a source that looks before this is pumped finds no mark: the race).
+  void WindowX11::handleDragOwner(::Window owner) {
+    bool mark = false;
+    std::string why;
+    if (owner == None) {
+      why = "no drag (owner None)";
+    }
+    else {
+      const int pid = pidOfClient(owner);
+      const bool own = pid > 0 && pidIsSelfOrAncestor(pid, static_cast<int>(getpid()), [](int p) { return parentPidFromProc(p); });
+      mark = !own;
+      why = pid <= 0 ? "unknown pid: foreign" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
+      why = "owner 0x" + toHex(owner) + " pid " + std::to_string(pid) + ": " + why;
+    }
+    setContainerMarks(mark);
+    if (dragDropTraced()) {
+      std::string line = "xdnd drag owner " + why + (mark ? ": host container marked" : ": host container unmarked");
+      traceDragDrop(line.c_str());
+    }
+  }
+
   void WindowX11::reparent(void* parent_handle) {
     X11Connection::DisplayLock lock(x11_);
     ::Display* display = x11_->display();
@@ -1407,6 +1540,8 @@ namespace visage {
     parent_handle_ = next;
     XSync(display, False);
     XSetErrorHandler(previous);
+    if (next && container_marked_)
+      setContainerMarks(true); // a foreign drag under way: its new container is marked too
   }
 
   WindowX11::~WindowX11() {
@@ -2148,6 +2283,12 @@ namespace visage {
   }
 
   void WindowX11::processEvent(XEvent& event) {
+    if (fixes_event_base_ >= 0 && event.type == fixes_event_base_ + 0) { // XFixesSelectionNotify
+      const auto* notice = reinterpret_cast<const FixesSelectionNotify*>(&event);
+      if (notice->selection == x11_->dndSelection())
+        handleDragOwner(notice->subtype == 0 ? notice->owner : None); // a destroyed owner window or a closed client: the drag ended
+      return;
+    }
     switch (event.type) {
     case Expose: {
       handleExposed(event.xexpose.x, event.xexpose.y, event.xexpose.width, event.xexpose.height);
