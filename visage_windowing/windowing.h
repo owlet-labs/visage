@@ -47,6 +47,10 @@ namespace visage {
   /// FEATHERS: TEST ONLY: windows built while this is set act as if XFixes were missing (no owner watch, so the host's container is never
   /// marked: the safe side).
   void setXFixesDisabledForTest(bool disabled);
+  /// FEATHERS: A DROPPED URI AS A LOCAL PATH (RFC 8089): `file:/path`, `file:///path`, `file://localhost/path` and `file://<thisHost>/path`,
+  /// percent-decoded. A line that is not a `file:` URI is returned as it is (a plain path). A file URI naming another host is refused: "" is
+  /// returned and `refusal` says why.
+  std::string fileUriToPath(const std::string& uri, const std::string& thisHost, std::string* refusal = nullptr);
   /// FEATHERS: TEST ONLY: the longest the XDND catcher stays mapped, in seconds (20 outside a test).
   void setCatcherTimeoutForTest(double seconds);
   /// FEATHERS: THE CATCHER'S KILL SWITCH, no rebuild needed: with this environment variable set (to anything), no catcher window is ever

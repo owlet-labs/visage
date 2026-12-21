@@ -24,6 +24,7 @@
 #include "visage_utils/thread_utils.h"
 #include "visage_utils/time_utils.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -79,6 +80,35 @@ namespace visage {
   }
   bool xfixesDisabledForTest() {
     return g_xfixes_disabled_for_test;
+  }
+
+  std::string fileUriToPath(const std::string& uri, const std::string& thisHost, std::string* refusal) {
+    if (refusal)
+      refusal->clear();
+    if (uri.compare(0, 5, "file:") != 0)
+      return uri;
+    std::string rest = uri.substr(5);
+    if (rest.compare(0, 2, "//") == 0) { // an authority: empty, localhost, or this host
+      const size_t slash = rest.find('/', 2);
+      const std::string host = rest.substr(2, slash == std::string::npos ? std::string::npos : slash - 2);
+      if (!host.empty() && host != "localhost" && host != thisHost) {
+        if (refusal)
+          *refusal = "a file on another host (" + host + ")";
+        return {};
+      }
+      rest = slash == std::string::npos ? std::string() : rest.substr(slash);
+    }
+    std::string path;
+    for (size_t i = 0; i < rest.size(); ++i) {
+      if (rest[i] == '%' && i + 2 < rest.size() && std::isxdigit(static_cast<unsigned char>(rest[i + 1])) &&
+          std::isxdigit(static_cast<unsigned char>(rest[i + 2]))) {
+        path += static_cast<char>(std::stoi(rest.substr(i + 1, 2), nullptr, 16));
+        i += 2;
+      }
+      else
+        path += rest[i];
+    }
+    return path;
   }
 
   bool pidIsSelfOrAncestor(int pid, int self, const std::function<int(int)>& parentOf, int limit) {

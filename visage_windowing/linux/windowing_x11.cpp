@@ -1565,12 +1565,13 @@ namespace visage {
       const long state[2] = { 1, 0 };
       XChangeProperty(display, catcher_, wmState, wmState, 32, PropModeReplace, reinterpret_cast<const unsigned char*>(state), 2);
     }
+    // THE BOOKKEEPING FIRST, then the map: an Enter that comes before this map's line (or before the map itself) is kept, since
+    // catcher_entered_ is the drag's (reset at its owner change), not the map's.
+    catcher_mapped_ = true;
+    catcher_since_ = now;
     XMoveResizeWindow(display, catcher_, left, topY, ours.width, ours.height);
     XMapRaised(display, catcher_);
     XFlush(display);
-    catcher_mapped_ = true;
-    catcher_since_ = now;
-    catcher_entered_ = false;
     if (dragDropTraced()) {
       std::string line = "xdnd catcher 0x" + toHex(catcher_) + " mapped over the editor at " + std::to_string(left) + "," + std::to_string(topY) + " " +
                          std::to_string(ours.width) + "x" + std::to_string(ours.height) + " (the host's own drag, a button held, its toplevel topmost); " + pointerContext();
@@ -1727,6 +1728,7 @@ namespace visage {
       mark = pid > 0 && !own;
       own_drag_ = own;
       catcher_spent_ = false; // a new drag: its catcher may map
+      catcher_entered_ = false; // and has had no Enter yet
       why = pid <= 0 ? "unknown pid: left unmarked" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
       why = "owner 0x" + toHex(owner) + " client window 0x" + toHex(client) + " pid " + (pid > 0 ? std::to_string(pid) : std::string("unknown")) + ": " + why;
     }
@@ -2206,24 +2208,18 @@ namespace visage {
     return result;
   }
 
+  // FEATHERS: A DROPPED URI AS A LOCAL PATH: every RFC 8089 local form (fileUriToPath), a foreign host's refused with a trace line.
   std::string filePath(const std::string& uri) {
-    static const std::string kFilePrefix = "file://";
-
-    if (uri.compare(0, kFilePrefix.size(), kFilePrefix))
-      return uri;
-
-    std::string path = uri.substr(std::min(uri.find('/', kFilePrefix.size()), uri.size()));
-    std::string result;
-    for (int i = 0; i < path.size(); ++i) {
-      if (path[i] == '%' && i + 2 < path.size() && std::isxdigit((unsigned char)path[i + 1]) &&
-          std::isxdigit((unsigned char)path[i + 2])) {
-        result += static_cast<char>(std::stoi(path.substr(i + 1, 2), nullptr, 16));
-        i += 2;
-      }
-      else
-        result += path[i];
+    char host[256] = {};
+    if (gethostname(host, sizeof host - 1) != 0)
+      host[0] = 0;
+    std::string refusal;
+    std::string path = fileUriToPath(uri, host, &refusal);
+    if (!refusal.empty() && dragDropTraced()) {
+      std::string line = "xdnd dropped URI refused: " + uri + ": " + refusal;
+      traceDragDrop(line.c_str());
     }
-    return result;
+    return path;
   }
 
   ::Window WindowX11::dragDropTarget() const {
@@ -2514,8 +2510,11 @@ namespace visage {
     drag_drop_files_.clear();
     while (std::getline(stream, line)) {
       std::string trimmed = String(line).trim().toUtf8();
-      if (!trimmed.empty() && trimmed[0] != '#')
-        drag_drop_files_.push_back(filePath(trimmed));
+      if (!trimmed.empty() && trimmed[0] != '#') {
+        std::string path = filePath(trimmed);
+        if (!path.empty())
+          drag_drop_files_.push_back(path);
+      }
     }
   }
 
@@ -2537,8 +2536,7 @@ namespace visage {
     }
     case ClientMessage: {
       if (event.xclient.message_type == x11_->dndEnter()) {
-        if (catcher_mapped_)
-          catcher_entered_ = true; // FEATHERS: trace only
+        catcher_entered_ = true; // FEATHERS: trace only: this drag has had an Enter, whenever it came
         X11Connection::DisplayLock lock(x11_);
         if (dragDropTraced()) {
           std::string line = "xdnd enter to=0x" + toHex(event.xclient.window) + " source=0x" +
