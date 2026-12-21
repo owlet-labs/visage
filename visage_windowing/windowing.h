@@ -49,6 +49,13 @@ namespace visage {
   void setXFixesDisabledForTest(bool disabled);
   /// FEATHERS: TEST ONLY: the longest the XDND catcher stays mapped, in seconds (20 outside a test).
   void setCatcherTimeoutForTest(double seconds);
+  /// FEATHERS: THE CATCHER'S KILL SWITCH, no rebuild needed: with this environment variable set (to anything), no catcher window is ever
+  /// created. Unset, the catcher is on. Read when an embedded window is built.
+  inline constexpr const char* kCatcherOffVariable = "FEATHERS_XDND_CATCHER_OFF";
+  bool catcherDisabledByEnvironment();
+  /// FEATHERS: TEST ONLY: how many catcher windows this process has created.
+  int catchersCreatedForTest();
+  void noteCatcherCreated();
   double catcherTimeoutSeconds();
   bool xfixesDisabledForTest();
   /// FEATHERS: a pid's parent from /proc/<pid>/status (0 when it cannot be read). `procRoot` is "/proc" outside a test.

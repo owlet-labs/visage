@@ -1380,6 +1380,8 @@ namespace visage {
     XReparentWindow(display, window_handle_, parent_handle_, 0, 0);
 
     XSelectInput(display, window_handle_, kEventMask);
+    // FEATHERS: THE CATCHER'S KILL SWITCH, read once for this window.
+    catcher_enabled_ = !catcherDisabledByEnvironment();
     // FEATHERS: TOLD WHEN A DRAG BEGINS OR ENDS (the XdndSelection owner), to mark the host's container for a foreign drag only.
     {
       const FixesApi& fixes = fixesApi();
@@ -1478,6 +1480,8 @@ namespace visage {
     int rootX = 0, rootY = 0, x = 0, y = 0;
     unsigned int mask = 0;
     XWindowAttributes ours {};
+    if (!catcher_enabled_)
+      return; // the kill switch: no catcher window, ever
     if (parent_handle_ == 0)
       fails = "detached";
     else if (!own_drag_)
@@ -1510,6 +1514,7 @@ namespace visage {
       attributes.event_mask = NoEventMask;
       catcher_ = XCreateWindow(display, x11_->rootWindow(), left, topY, ours.width, ours.height, 0, 0, InputOnly, CopyFromParent,
                                CWOverrideRedirect | CWEventMask, &attributes);
+      noteCatcherCreated();
       XChangeProperty(display, catcher_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
       const Atom wmState = XInternAtom(display, "WM_STATE", False);
       const long state[2] = { 1, 0 };

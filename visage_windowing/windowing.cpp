@@ -54,6 +54,19 @@ namespace visage {
   namespace {
     double g_catcher_timeout_seconds = 20.0;
   }
+  namespace {
+    int g_catchers_created = 0;
+  }
+  bool catcherDisabledByEnvironment() {
+    return std::getenv(kCatcherOffVariable) != nullptr;
+  }
+  int catchersCreatedForTest() {
+    return g_catchers_created;
+  }
+  void noteCatcherCreated() {
+    ++g_catchers_created;
+  }
+
   void setCatcherTimeoutForTest(double seconds) {
     g_catcher_timeout_seconds = seconds;
   }

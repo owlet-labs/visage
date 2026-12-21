@@ -391,7 +391,8 @@ namespace visage {
     bool own_drag_ = false;                                // the gate's decision: the host's own drag (a known ancestor pid)
     ::Window catcher_ = 0;                                 // an InputOnly, override-redirect root child on this connection
     bool catcher_mapped_ = false;
-    bool catcher_spent_ = false;                           // unmapped once for this drag: not mapped again until the owner changes
+    bool catcher_spent_ = false;
+    bool catcher_enabled_ = true;                          // off when the kill switch (kCatcherOffVariable) was set at construction                           // unmapped once for this drag: not mapped again until the owner changes
     std::chrono::steady_clock::time_point catcher_since_ {};
     void updateCatcher();
     void hideCatcher(const char* why);
