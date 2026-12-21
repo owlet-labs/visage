@@ -1434,6 +1434,47 @@ namespace visage {
     return 0;
   }
 
+  // FEATHERS: TRACE ONLY: where the pointer is and what is under it, as a source that looks would find it: the root x,y; the deepest window
+  // under the pointer (descending XQueryPointer's child from the root), whether it is XdndAware and whether it carries WM_STATE; and how
+  // long ago this window (or its container) last had a ConfigureNotify.
+  std::string WindowX11::pointerContext() const {
+    ::Display* display = x11_->display();
+    ::Window root = 0, child = 0;
+    int rootX = 0, rootY = 0, x = 0, y = 0;
+    unsigned int mask = 0;
+    ::Window at = x11_->rootWindow();
+    ::Window deepest = at;
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    if (XQueryPointer(display, at, &root, &child, &rootX, &rootY, &x, &y, &mask)) {
+      for (int depth = 0; depth < 32 && child != 0; ++depth) {
+        deepest = child;
+        at = child;
+        child = 0;
+        if (!XQueryPointer(display, at, &root, &child, &rootX, &rootY, &x, &y, &mask))
+          break;
+      }
+    }
+    const auto has = [&](Atom property) {
+      Atom type = None;
+      int format = 0;
+      unsigned long n = 0, after = 0;
+      unsigned char* data = nullptr;
+      const bool yes = XGetWindowProperty(display, deepest, property, 0, 1, False, AnyPropertyType, &type, &format, &n, &after, &data) == Success && data && n > 0;
+      if (data)
+        XFree(data);
+      return yes;
+    };
+    const bool aware = has(x11_->dndAware());
+    const bool wmState = has(XInternAtom(display, "WM_STATE", False));
+    XSync(display, False);
+    XSetErrorHandler(previous);
+    const long long age = last_configure_ == std::chrono::steady_clock::time_point {}
+                              ? -1
+                              : std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - last_configure_).count();
+    return "pointer " + std::to_string(rootX) + "," + std::to_string(rootY) + " deepest 0x" + toHex(deepest) + " aware=" + (aware ? "yes" : "no") +
+           " wm_state=" + (wmState ? "yes" : "no") + " configure_age=" + (age < 0 ? std::string("none") : std::to_string(age) + "ms");
+  }
+
   void WindowX11::hideCatcher(const char* why) {
     if (catcher_ == 0 || !catcher_mapped_)
       return;
@@ -1443,6 +1484,10 @@ namespace visage {
     catcher_spent_ = true; // a drag's catcher maps once: an unmapped one stays down until the next owner change
     if (dragDropTraced()) {
       std::string line = std::string("xdnd catcher unmapped: ") + why;
+      if (!catcher_entered_) {
+        const long long mapped = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - catcher_since_).count();
+        line = "xdnd catcher unmapped with no Enter after " + std::to_string(mapped) + " ms: " + why + "; " + pointerContext();
+      }
       traceDragDrop(line.c_str());
     }
   }
@@ -1525,9 +1570,10 @@ namespace visage {
     XFlush(display);
     catcher_mapped_ = true;
     catcher_since_ = now;
+    catcher_entered_ = false;
     if (dragDropTraced()) {
       std::string line = "xdnd catcher 0x" + toHex(catcher_) + " mapped over the editor at " + std::to_string(left) + "," + std::to_string(topY) + " " +
-                         std::to_string(ours.width) + "x" + std::to_string(ours.height) + " (the host's own drag, a button held, its toplevel topmost)";
+                         std::to_string(ours.width) + "x" + std::to_string(ours.height) + " (the host's own drag, a button held, its toplevel topmost); " + pointerContext();
       traceDragDrop(line.c_str());
     }
   }
@@ -1687,6 +1733,8 @@ namespace visage {
     setContainerMarks(mark);
     if (dragDropTraced()) {
       std::string line = "xdnd drag owner " + why + (mark ? ": host container marked" : ": host container unmarked");
+      if (own_drag_)
+        line += "; " + pointerContext();
       traceDragDrop(line.c_str());
     }
   }
@@ -2373,6 +2421,8 @@ namespace visage {
       if (XFilterEvent(&event, None))
         continue;
 
+      if (event.type == ConfigureNotify && (event.xany.window == window_handle_ || event.xany.window == parent_handle_))
+        last_configure_ = std::chrono::steady_clock::now(); // FEATHERS: trace only (pointerContext's configure_age)
       if (event.xany.window == parent_handle_ && event.type == ConfigureNotify) {
         XWindowAttributes attributes;
         Status status;
@@ -2487,6 +2537,8 @@ namespace visage {
     }
     case ClientMessage: {
       if (event.xclient.message_type == x11_->dndEnter()) {
+        if (catcher_mapped_)
+          catcher_entered_ = true; // FEATHERS: trace only
         X11Connection::DisplayLock lock(x11_);
         if (dragDropTraced()) {
           std::string line = "xdnd enter to=0x" + toHex(event.xclient.window) + " source=0x" +

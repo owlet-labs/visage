@@ -395,6 +395,9 @@ namespace visage {
     bool catcher_enabled_ = true;                          // off when the kill switch (kCatcherOffVariable) was set at construction                           // unmapped once for this drag: not mapped again until the owner changes
     std::chrono::steady_clock::time_point catcher_since_ {};
     void updateCatcher();
+    std::chrono::steady_clock::time_point last_configure_ {}; // the last ConfigureNotify of this window or its container (trace only)
+    bool catcher_entered_ = false;                             // an XdndEnter came while the catcher was mapped (trace only)
+    std::string pointerContext() const;
     void hideCatcher(const char* why);
     void destroyCatcher(const char* why);
     ::Window hostToplevel() const;
