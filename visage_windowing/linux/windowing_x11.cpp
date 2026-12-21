@@ -1413,6 +1413,120 @@ namespace visage {
   // ever sent, so a source waiting for one held the pointer. Here the old container's marks go (only while they still name this
   // window), StructureNotify follows (its size is the one followed), and no container is marked: drops reach this window by its own
   // XdndAware and its XdndProxy naming itself. A null parent moves the window out to the root, unmapped.
+  // FEATHERS: THE TOPLEVEL THE EDITOR SITS IN: the root's child above this window (the host's toplevel, or its frame). 0 when detached.
+  ::Window WindowX11::hostToplevel() const {
+    ::Display* display = x11_->display();
+    ::Window at = window_handle_;
+    for (int depth = 0; depth < 32 && at != 0; ++depth) {
+      ::Window root = 0, parent = 0;
+      ::Window* kids = nullptr;
+      unsigned int n = 0;
+      if (XQueryTree(display, at, &root, &parent, &kids, &n) == 0)
+        return 0;
+      if (kids)
+        XFree(kids);
+      if (parent == root)
+        return at == window_handle_ ? 0 : at;
+      at = parent;
+    }
+    return 0;
+  }
+
+  void WindowX11::hideCatcher(const char* why) {
+    if (catcher_ == 0 || !catcher_mapped_)
+      return;
+    XUnmapWindow(x11_->display(), catcher_);
+    XFlush(x11_->display());
+    catcher_mapped_ = false;
+    catcher_spent_ = true; // a drag's catcher maps once: an unmapped one stays down until the next owner change
+    if (dragDropTraced()) {
+      std::string line = std::string("xdnd catcher unmapped: ") + why;
+      traceDragDrop(line.c_str());
+    }
+  }
+
+  void WindowX11::destroyCatcher(const char* why) {
+    if (catcher_ == 0 || x11_ == nullptr || x11_->display() == nullptr)
+      return;
+    XErrorHandler previous = XSetErrorHandler(&ignoreReparentError);
+    XDestroyWindow(x11_->display(), catcher_);
+    XSync(x11_->display(), False);
+    XSetErrorHandler(previous);
+    if (dragDropTraced()) {
+      std::string line = "xdnd catcher 0x" + toHex(catcher_) + " destroyed: " + why;
+      traceDragDrop(line.c_str());
+    }
+    catcher_ = 0;
+    catcher_mapped_ = false;
+  }
+
+  // FEATHERS: THE XDND CATCHER. A host that drags from its own window to a plugin it embeds may look only at the WM_STATE client window under
+  // the pointer, check XdndAware there, and send there directly, ignoring any proxy and never descending: that window is the host's, so its
+  // messages never reach this connection, and an unanswered source holds the pointer. So, only while the host's own drag is over this
+  // editor, a window of OURS stands in that place: an InputOnly, override-redirect child of the root over the editor's rect, XdndAware 5 and
+  // WM_STATE, selecting no pointer or key events. It is mapped only while ALL of these hold, re-decided on every pump: (i) the drag is the
+  // host's own (the owner gate's known-ancestor decision); (ii) a pointer button is held; (iii) the topmost window under the pointer is the
+  // host's toplevel (or the catcher), and the pointer is over the editor. It goes the moment any fails, at Leave, after a Drop is answered,
+  // and after a hard timeout; it is raised only when mapped, and destroyed at a detach and with the window.
+  void WindowX11::updateCatcher() {
+    ::Display* display = x11_->display();
+    if (display == nullptr || window_handle_ == 0)
+      return;
+    const auto now = std::chrono::steady_clock::now();
+    const char* fails = nullptr;
+    ::Window root = 0, top = 0;
+    int rootX = 0, rootY = 0, x = 0, y = 0;
+    unsigned int mask = 0;
+    XWindowAttributes ours {};
+    if (parent_handle_ == 0)
+      fails = "detached";
+    else if (!own_drag_)
+      fails = "not the host's own drag";
+    else if (!XQueryPointer(display, x11_->rootWindow(), &root, &top, &rootX, &rootY, &x, &y, &mask) ||
+             (mask & (Button1Mask | Button2Mask | Button3Mask | Button4Mask | Button5Mask)) == 0)
+      fails = "no button held";
+    else if (top != hostToplevel() && !(catcher_ != 0 && top == catcher_))
+      fails = "another window is topmost under the pointer";
+    else if (!XGetWindowAttributes(display, window_handle_, &ours) || ours.map_state != IsViewable)
+      fails = "the editor is not on screen";
+    else if (catcher_mapped_ && now - catcher_since_ > std::chrono::duration<double>(catcherTimeoutSeconds()))
+      fails = "timeout";
+    int left = 0, topY = 0;
+    ::Window child = 0;
+    if (fails == nullptr) {
+      XTranslateCoordinates(display, window_handle_, x11_->rootWindow(), 0, 0, &left, &topY, &child);
+      if (rootX < left || rootY < topY || rootX >= left + ours.width || rootY >= topY + ours.height)
+        fails = "the pointer is not over the editor";
+    }
+    if (fails != nullptr) {
+      hideCatcher(fails);
+      return;
+    }
+    if (catcher_mapped_ || catcher_spent_)
+      return;
+    if (catcher_ == 0) {
+      XSetWindowAttributes attributes {};
+      attributes.override_redirect = True;
+      attributes.event_mask = NoEventMask;
+      catcher_ = XCreateWindow(display, x11_->rootWindow(), left, topY, ours.width, ours.height, 0, 0, InputOnly, CopyFromParent,
+                               CWOverrideRedirect | CWEventMask, &attributes);
+      XChangeProperty(display, catcher_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
+      const Atom wmState = XInternAtom(display, "WM_STATE", False);
+      const long state[2] = { 1, 0 };
+      XChangeProperty(display, catcher_, wmState, wmState, 32, PropModeReplace, reinterpret_cast<const unsigned char*>(state), 2);
+    }
+    XMoveResizeWindow(display, catcher_, left, topY, ours.width, ours.height);
+    XMapRaised(display, catcher_);
+    XFlush(display);
+    catcher_mapped_ = true;
+    catcher_since_ = now;
+    if (dragDropTraced()) {
+      std::string line = "xdnd catcher 0x" + toHex(catcher_) + " mapped over the editor at " + std::to_string(left) + "," + std::to_string(topY) + " " +
+                         std::to_string(ours.width) + "x" + std::to_string(ours.height) + " (the host's own drag, a button held, its toplevel topmost)";
+      traceDragDrop(line.c_str());
+    }
+  }
+
   // FEATHERS: MARK OR UNMARK THE CONTAINER (XdndAware, and an XdndProxy naming this window); an unmark touches only marks that name us.
   void WindowX11::setContainerMarks(bool on) {
     container_marked_ = on;
@@ -1553,12 +1667,15 @@ namespace visage {
     std::string why;
     if (owner == None) {
       why = "no drag (owner None)";
+      own_drag_ = false;
     }
     else {
       ::Window client = 0;
       const int pid = pidOfClient(owner, &client);
       const bool own = pid > 0 && pidIsSelfOrAncestor(pid, static_cast<int>(getpid()), [](int p) { return parentPidFromProc(p); });
       mark = pid > 0 && !own;
+      own_drag_ = own;
+      catcher_spent_ = false; // a new drag: its catcher may map
       why = pid <= 0 ? "unknown pid: left unmarked" : own ? "this process or an ancestor (the host's own drag)" : "a foreign process";
       why = "owner 0x" + toHex(owner) + " client window 0x" + toHex(client) + " pid " + (pid > 0 ? std::to_string(pid) : std::string("unknown")) + ": " + why;
     }
@@ -1600,6 +1717,7 @@ namespace visage {
       XUnmapWindow(display, window_handle_);
       XReparentWindow(display, window_handle_, x11_->rootWindow(), 0, 0);
       container_marked_ = false; // detached: whatever drag marked the last container, the next container starts unmarked
+      destroyCatcher("detached"); // a kept window nobody pumps never has a catcher
     }
     parent_handle_ = next;
     XSync(display, False);
@@ -1609,6 +1727,7 @@ namespace visage {
   }
 
   WindowX11::~WindowX11() {
+    destroyCatcher("window destroyed");
     NativeWindowLookup::instance().removeWindow(this);
     if (last_active_window_ == this)
       last_active_window_ = nullptr;
@@ -2277,12 +2396,15 @@ namespace visage {
         if (target)
           target->handleCloseRequested();
       }
-      else if (event.xany.window == window_handle_ || event.xany.window == parent_handle_)
+      else if (event.xany.window == window_handle_ || event.xany.window == parent_handle_ ||
+               (catcher_ != 0 && event.xany.window == catcher_)) // FEATHERS: XDND sent to the catcher is ours to answer
         processEvent(event);
       // Feathers (re-port of fork 7f63ac0): another window's events are dispatched, not dropped.
       else if (WindowX11* other = NativeWindowLookup::instance().findWindow(event.xany.window))
         other->handlePluginFdEvent(event);
     }
+    if (isPluginWindow())
+      updateCatcher(); // FEATHERS: every pump re-decides the catcher
   }
 
   void WindowX11::handlePluginFdEvent(XEvent& event) {
@@ -2379,6 +2501,7 @@ namespace visage {
         sendDragDropStatus(event.xclient.window, event.xclient.data.l[0], false);
       }
       else if (event.xclient.message_type == x11_->dndLeave()) {
+        hideCatcher("Leave");
         traceDragDrop("xdnd leave");
         handleFileDragLeave();
       }
@@ -2390,6 +2513,7 @@ namespace visage {
           traceDragDrop(line.c_str());
         }
         sendDragDropFinished(event.xclient.window, event.xclient.data.l[0], success);
+        hideCatcher("Drop answered with Finished");
       }
       else if (event.xclient.message_type == x11_->dndPosition()) {
         int win_x = 0;

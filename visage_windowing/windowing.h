@@ -47,6 +47,9 @@ namespace visage {
   /// FEATHERS: TEST ONLY: windows built while this is set act as if XFixes were missing (no owner watch, so the host's container is never
   /// marked: the safe side).
   void setXFixesDisabledForTest(bool disabled);
+  /// FEATHERS: TEST ONLY: the longest the XDND catcher stays mapped, in seconds (20 outside a test).
+  void setCatcherTimeoutForTest(double seconds);
+  double catcherTimeoutSeconds();
   bool xfixesDisabledForTest();
   /// FEATHERS: a pid's parent from /proc/<pid>/status (0 when it cannot be read). `procRoot` is "/proc" outside a test.
   int parentPidFromProc(int pid, const char* procRoot = "/proc");

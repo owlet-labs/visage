@@ -51,6 +51,16 @@ namespace visage {
   namespace {
     bool g_xfixes_disabled_for_test = false;
   }
+  namespace {
+    double g_catcher_timeout_seconds = 20.0;
+  }
+  void setCatcherTimeoutForTest(double seconds) {
+    g_catcher_timeout_seconds = seconds;
+  }
+  double catcherTimeoutSeconds() {
+    return g_catcher_timeout_seconds;
+  }
+
   void setXFixesDisabledForTest(bool disabled) {
     g_xfixes_disabled_for_test = disabled;
   }

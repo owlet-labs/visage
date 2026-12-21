@@ -387,6 +387,16 @@ namespace visage {
     void setContainerMarks(bool on);
     void handleDragOwner(::Window owner);
     int pidOfClient(::Window window, ::Window* client = nullptr) const;
+    // FEATHERS: THE XDND CATCHER (see `updateCatcher`).
+    bool own_drag_ = false;                                // the gate's decision: the host's own drag (a known ancestor pid)
+    ::Window catcher_ = 0;                                 // an InputOnly, override-redirect root child on this connection
+    bool catcher_mapped_ = false;
+    bool catcher_spent_ = false;                           // unmapped once for this drag: not mapped again until the owner changes
+    std::chrono::steady_clock::time_point catcher_since_ {};
+    void updateCatcher();
+    void hideCatcher(const char* why);
+    void destroyCatcher(const char* why);
+    ::Window hostToplevel() const;
     std::string drag_drop_data_;
     int drag_drop_target_x_ = 0;
     int drag_drop_target_y_ = 0;
