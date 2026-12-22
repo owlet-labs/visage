@@ -646,6 +646,7 @@ static constexpr double kMaxDrawLead = 0.6;
 
 - (void)updateFocus {
   [self setFocused:self.window.isKeyWindow && self.window.firstResponder == self];
+  [self syncInputContext];
 }
 
 - (BOOL)becomeFirstResponder {
@@ -674,10 +675,16 @@ static constexpr double kMaxDrawLead = 0.6;
   visage::restoreCursorStyle();
 }
 
-- (NSTextInputContext*)inputContext {
-  if ([self hasMarkedText] || (self.visage_window != nullptr && self.visage_window->hasActiveTextEntry()))
-    return [super inputContext];
-  return nil;
+- (void)syncInputContext {
+  NSTextInputContext* context = [super inputContext];
+  if (context == nil)
+    return;
+
+  bool wanted = [self hasMarkedText] || (self.visage_window != nullptr && self.visage_window->hasActiveTextEntry());
+  if (wanted)
+    [context activate];
+  else
+    [context deactivate];
 }
 
 - (void)keyDown:(NSEvent*)event {
@@ -694,6 +701,7 @@ static constexpr double kMaxDrawLead = 0.6;
     return;
   }
 
+  [self syncInputContext];
   int modifiers = [self keyboardModifiers:event];
   bool composing = [self hasMarkedText];
   self.command_requested = false;
@@ -719,9 +727,11 @@ static constexpr double kMaxDrawLead = 0.6;
     self.visage_window->handleTextInput([text UTF8String]);
   if (!ime_used && !used && self.visage_window)
     [super keyDown:event];
+  [self syncInputContext];
 }
 
 - (void)flagsChanged:(NSEvent*)event {
+  [self syncInputContext];
   if (self.visage_window == nullptr)
     return;
 
@@ -984,6 +994,7 @@ static constexpr double kMaxDrawLead = 0.6;
   if (self.visage_window == nullptr)
     return;
 
+  [self syncInputContext];
   [self makeKeyWindow];
   if (self.visage_window->isDragDropSource()) {
     [self.drag_source cleanupIfPending];
@@ -1024,6 +1035,7 @@ static constexpr double kMaxDrawLead = 0.6;
   visage::Point point = [self eventPosition:event];
   self.visage_window->handleMouseUp(visage::kMouseButtonLeft, point.x, point.y,
                                     [self mouseButtonState], [self keyboardModifiers:event]);
+  [self syncInputContext];
 }
 
 - (void)dragEndedAtScreenPoint:(NSPoint)screen_point {
