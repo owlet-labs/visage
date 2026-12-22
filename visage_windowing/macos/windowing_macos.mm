@@ -674,6 +674,12 @@ static constexpr double kMaxDrawLead = 0.6;
   visage::restoreCursorStyle();
 }
 
+- (NSTextInputContext*)inputContext {
+  if ([self hasMarkedText] || (self.visage_window != nullptr && self.visage_window->hasActiveTextEntry()))
+    return [super inputContext];
+  return nil;
+}
+
 - (void)keyDown:(NSEvent*)event {
   if (self.visage_window == nullptr)
     return;
