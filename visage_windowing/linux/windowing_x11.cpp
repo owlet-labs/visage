@@ -1598,6 +1598,7 @@ namespace visage {
                              Success && data != nullptr && n == 1;
       if (data)
         XFree(data);
+
       const ::Window proxy = dragDropProxy(parent_handle_);
       if (!aware || proxy == window_handle_) {
         XChangeProperty(display, parent_handle_, x11_->dndAware(), XA_ATOM, 32, PropModeReplace, x11_->dndVersion(), 1);
@@ -2398,6 +2399,7 @@ namespace visage {
     message.xclient.format = 32;
     message.xclient.data.l[0] = source;
     if (accepted_drag) {
+
       message.xclient.data.l[1] = 1;
       message.xclient.data.l[2] = x11_->dndActionCopy();
     }
@@ -2903,7 +2905,10 @@ namespace visage {
       else
         used_presses_.erase(event.xkey.keycode);
 
-      if (!used)
+      // A LOCK KEY IS THE HOST'S WHATEVER A FIELD DOES WITH IT: Caps Lock switches a host's own keyboard
+      // mode (Bitwig's computer keyboard), so a press or release it never hears leaves it in the mode when
+      // the lock has gone off. A text field uses every key it has no other use for, Caps Lock included.
+      if (!used || isLockKey(keysym))
         passEventToParent(event);
       break;
     }
@@ -2924,7 +2929,7 @@ namespace visage {
       if (used_presses_.erase(event.xkey.keycode) > 0)
         used = true;
 
-      if (!used)
+      if (!used || isLockKey(keysym))
         passEventToParent(event);
       break;
     }
@@ -3149,6 +3154,10 @@ namespace visage {
     return { monitor_info.bounds.width(), monitor_info.bounds.height() };
   }
 
+  bool WindowX11::isLockKey(KeySym keysym) {
+    return keysym == XK_Caps_Lock || keysym == XK_Shift_Lock || keysym == XK_Num_Lock || keysym == XK_Scroll_Lock;
+  }
+
   bool WindowX11::textEntryOwnsUnnamedKey(KeySym keysym, int modifier_state) const {
     if (IsModifierKey(keysym))
       return false;
@@ -3191,3 +3200,4 @@ namespace visage {
   }
 }
 #endif
+

@@ -356,6 +356,9 @@ namespace visage {
     void editSizeHints(F&& edit);
     void setMinimumSizeHints();
     void passEventToParent(XEvent& event);
+    /// Caps, Shift, Num and Scroll Lock: keys a host acts on itself, so they always go on to it.
+    static bool isLockKey(KeySym keysym);
+
     /// A key visage cannot name (`!`, an accented letter) stays with an active text entry, whose text
     /// it typed; a bare modifier and a Ctrl/Alt chord go on to the host. (Feathers fork 2c1570a, re-ported.)
     bool textEntryOwnsUnnamedKey(KeySym keysym, int modifier_state) const;
