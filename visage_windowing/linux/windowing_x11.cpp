@@ -3239,7 +3239,9 @@ namespace visage {
                                CurrentTime);
     XSync(display, False);
     window->setKeyboardGrabbed(result == GrabSuccess);
-    window->selectKeyEvents(result == GrabSuccess);
+    // A claim wants the keys whatever the grab answered: a refused grab leaves the focus the only claim, and a key to a focused
+    // window that selects none goes on up to the host.
+    window->selectKeyEvents(true);
     return result == GrabSuccess;
   }
 
