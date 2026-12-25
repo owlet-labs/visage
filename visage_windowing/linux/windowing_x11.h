@@ -320,6 +320,8 @@ namespace visage {
     X11Connection* x11Connection() { return x11_; }
     /// Set by grabKeyboardForWindow / releaseKeyboardForWindow (Feathers, 2026-11-05).
     void setKeyboardGrabbed(bool grabbed) { keyboard_grabbed_ = grabbed; }
+    /// While a text field holds the keyboard the window selects key events, for a host that sends keys to it; at rest it selects none.
+    void selectKeyEvents(bool on);
     bool keyboardGrabbed() const { return keyboard_grabbed_; }
     bool isPluginWindow() const { return plugin_x11_ != nullptr; }
     bool timerThreadRunning() { return timer_thread_running_.load(); }
@@ -423,6 +425,8 @@ namespace visage {
     /// Keycodes whose press was used, so their release is used too (Feathers 2026-11-05).
     std::map<unsigned int, bool> used_presses_;
     bool keyboard_grabbed_ = false;
+    /// A passive grab on every key stands on this embedded window, which selects no key events (see grabEveryKey).
+    bool key_grab_ = false;
     std::atomic<long long> timer_microseconds_ = 16667;
     std::atomic<bool> timer_thread_running_ = false;
     std::atomic<int> presents_outstanding_ = 0;

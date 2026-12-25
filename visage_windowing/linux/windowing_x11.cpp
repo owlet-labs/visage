@@ -20,6 +20,7 @@
  */
 
 #if VISAGE_LINUX
+#include <vector>
 #include "windowing_x11.h"
 
 #include "cursors/cursor_file.h"
@@ -1347,6 +1348,46 @@ namespace visage {
     NativeWindowLookup::instance().addWindow(this);
   }
 
+  // FEATHERS: A KEY TYPED OVER AN EMBEDDED EDITOR REACHES THE HOST AS THE REAL KEY, not as a copy this window sends on. A key goes to
+  // the deepest window under the pointer that selected key events, so while this window selected them a host never heard the real
+  // key, and a host that does not act on a sent copy (Bitwig, for Caps Lock and the keys after it) was left in the wrong state. At
+  // rest the window selects no key events. The few keys the editor acts on at rest are grabbed instead, passively and ASYNCHRONOUSLY
+  // (nothing is ever frozen waiting for this thread): a grabbed key comes to this window as before, whatever else is going on, and
+  // every other key is left to the server, which gives it to the host itself. A grab that is not wanted costs the host that key
+  // over the editor, so the list is the keys the editor has a use for and no more.
+  static bool keyGrabDisabledByEnvironment() {
+    const char* value = std::getenv("FEATHERS_X11_KEY_GRAB");
+    return value != nullptr && value[0] == '0';
+  }
+
+  // The chords of the editor at rest, each given the lock-key variants a grab must name: Caps Lock and Mod2, which is Num Lock on the
+  // usual map. A grab names its modifiers exactly, so with Scroll Lock on, or Num Lock on another modifier, these keys are not
+  // grabbed and go to the host, which is the safe side. The chords: Escape, Delete and Backspace alone; Ctrl with Z, Y, A, C, X, V, D, G (undo, redo, select all, copy, cut, paste, duplicate, group),
+  // alone and with Shift; Ctrl with = + - 0 and the keypad's + - 0 (the UI scale), alone and with Shift.
+  static void grabEditorKeys(Display* display, ::Window window) {
+    struct Chord {
+      KeySym key;
+      unsigned int modifiers;
+    };
+    static constexpr KeySym kControlKeys[] = { XK_z, XK_y, XK_a, XK_c, XK_x, XK_v, XK_d, XK_g, XK_equal, XK_plus, XK_minus,
+                                               XK_0, XK_KP_Add, XK_KP_Subtract, XK_KP_0 };
+    std::vector<Chord> chords = { { XK_Escape, 0 }, { XK_Delete, 0 }, { XK_BackSpace, 0 } };
+    for (KeySym key : kControlKeys) {
+      chords.push_back({ key, ControlMask });
+      chords.push_back({ key, ControlMask | ShiftMask });
+    }
+    static constexpr unsigned int kLockVariants[] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask };
+
+    for (const Chord& chord : chords) {
+      const int keycode = XKeysymToKeycode(display, chord.key);
+      if (keycode == 0)
+        continue;
+      for (unsigned int lock : kLockVariants)
+        XGrabKey(display, keycode, chord.modifiers | lock, window, False, GrabModeAsync, GrabModeAsync);
+    }
+    XFlush(display);
+  }
+
   WindowX11::WindowX11(int width, int height, void* parent_handle) : Window(width, height) {
     static constexpr long kEmbedVersion = 0;
     static constexpr long kEmbedMapped = 1;
@@ -1379,7 +1420,10 @@ namespace visage {
                     (unsigned char*)&window_handle_, 1);
     XReparentWindow(display, window_handle_, parent_handle_, 0, 0);
 
-    XSelectInput(display, window_handle_, kEventMask);
+    key_grab_ = !keyGrabDisabledByEnvironment();
+    if (key_grab_)
+      grabEditorKeys(display, window_handle_);
+    XSelectInput(display, window_handle_, key_grab_ ? (kEventMask & ~(KeyPressMask | KeyReleaseMask)) : kEventMask);
     // FEATHERS: THE CATCHER'S KILL SWITCH, read once for this window.
     catcher_enabled_ = !catcherDisabledByEnvironment();
     // FEATHERS: TOLD WHEN A DRAG BEGINS OR ENDS (the XdndSelection owner), to mark the host's container for a foreign drag only.
@@ -1541,6 +1585,7 @@ namespace visage {
     else if (catcher_mapped_ && now - catcher_since_ > std::chrono::duration<double>(catcherTimeoutSeconds()))
       fails = "timeout";
     int left = 0, topY = 0;
+
     ::Window child = 0;
     if (fails == nullptr) {
       XTranslateCoordinates(display, window_handle_, x11_->rootWindow(), 0, 0, &left, &topY, &child);
@@ -1565,6 +1610,8 @@ namespace visage {
       const long state[2] = { 1, 0 };
       XChangeProperty(display, catcher_, wmState, wmState, 32, PropModeReplace, reinterpret_cast<const unsigned char*>(state), 2);
     }
+
+
     // THE BOOKKEEPING FIRST, then the map: an Enter that comes before this map's line (or before the map itself) is kept, since
     // catcher_entered_ is the drag's (reset at its owner change), not the map's.
     catcher_mapped_ = true;
@@ -1598,6 +1645,7 @@ namespace visage {
                              Success && data != nullptr && n == 1;
       if (data)
         XFree(data);
+
 
       const ::Window proxy = dragDropProxy(parent_handle_);
       if (!aware || proxy == window_handle_) {
@@ -2339,6 +2387,7 @@ namespace visage {
       message.xclient.data.l[4] = x11_->dndActionNone();
     }
 
+
     XSendEvent(x11_->display(), receiver, False, NoEventMask, &message);
   }
 
@@ -2363,7 +2412,9 @@ namespace visage {
     result.type = SelectionNotify;
     result.display = request->display;
     result.requestor = request->requestor;
+
     result.selection = request->selection;
+
     result.time = request->time;
     result.target = request->target;
     result.property = None;
@@ -2398,6 +2449,7 @@ namespace visage {
     message.xclient.message_type = x11_->dndFinished();
     message.xclient.format = 32;
     message.xclient.data.l[0] = source;
+
     if (accepted_drag) {
 
       message.xclient.data.l[1] = 1;
@@ -3135,6 +3187,7 @@ namespace visage {
           data) {
         Atom* atoms = reinterpret_cast<Atom*>(data);
         for (unsigned long i = 0; i < count; ++i) {
+
           if (atoms[i] != wm_state_above)
             states.push_back(atoms[i]);
         }
@@ -3147,11 +3200,21 @@ namespace visage {
     }
 
     XFlush(display);
+
   }
 
   IPoint WindowX11::maxWindowDimensions() const {
     MonitorInfo monitor_info = activeMonitorInfo();
     return { monitor_info.bounds.width(), monitor_info.bounds.height() };
+  }
+
+  void WindowX11::selectKeyEvents(bool on) {
+    if (!key_grab_ || x11_ == nullptr || x11_->display() == nullptr)
+      return;
+    X11Connection::DisplayLock lock(x11_);
+    XSelectInput(x11_->display(), window_handle_,
+                 on ? kEventMask : (kEventMask & ~(KeyPressMask | KeyReleaseMask)));
+    XFlush(x11_->display());
   }
 
   bool WindowX11::isLockKey(KeySym keysym) {
@@ -3176,6 +3239,7 @@ namespace visage {
                                CurrentTime);
     XSync(display, False);
     window->setKeyboardGrabbed(result == GrabSuccess);
+    window->selectKeyEvents(result == GrabSuccess);
     return result == GrabSuccess;
   }
 
@@ -3195,9 +3259,10 @@ namespace visage {
       focus_elsewhere = focus != (::Window)native_handle;
     }
     window->setKeyboardGrabbed(false);
+    window->selectKeyEvents(false);
     if (report_focus_lost && focus_elsewhere)
       window->handleFocusLost();
   }
+
 }
 #endif
-
