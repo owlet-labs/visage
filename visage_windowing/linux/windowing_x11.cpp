@@ -2576,7 +2576,88 @@ namespace visage {
     return event.mode != NotifyGrab && event.mode != NotifyUngrab && event.detail != NotifyPointer;
   }
 
+  void WindowX11::setFallbackText(const std::string& text) {
+    fallback_text_ = text;
+    if (fallback_text_.empty() || window_handle_ == 0)
+      return;
+
+    X11Connection::DisplayLock lock(x11_);
+    ::Display* display = x11_->display();
+    XUngrabKey(display, AnyKey, AnyModifier, window_handle_);
+    XSetWindowBackground(display, window_handle_, 0x202024);
+    drawFallbackText();
+  }
+
+  // Core X drawing only: there is no GPU to draw with. The caller holds the display lock.
+  void WindowX11::drawFallbackText() {
+    static constexpr int kMargin = 16;
+
+    ::Display* display = x11_->display();
+    XWindowAttributes attributes;
+    if (!XGetWindowAttributes(display, window_handle_, &attributes))
+      return;
+
+    GC gc = XCreateGC(display, window_handle_, 0, nullptr);
+    XFontStruct* font = XLoadQueryFont(display, "10x20");
+    if (font == nullptr)
+      font = XLoadQueryFont(display, "fixed");
+    if (font)
+      XSetFont(display, gc, font->fid);
+
+    XClearWindow(display, window_handle_);
+    XSetForeground(display, gc, 0xe8e8e8);
+
+    int line_height = font ? font->ascent + font->descent + 2 : 16;
+    int glyph_width = font ? font->max_bounds.width : 8;
+    size_t columns = std::max(1, (attributes.width - 2 * kMargin) / std::max(1, glyph_width));
+    int y = kMargin + (font ? font->ascent : 12);
+
+    std::stringstream stream(fallback_text_);
+    std::string line;
+    while (std::getline(stream, line)) {
+      do {
+        size_t length = line.size();
+        if (length > columns) {
+          size_t space = line.rfind(' ', columns);
+          length = space == std::string::npos || space == 0 ? columns : space;
+        }
+        XDrawString(display, window_handle_, gc, kMargin, y, line.c_str(), static_cast<int>(length));
+        y += line_height;
+        line.erase(0, length);
+        while (!line.empty() && line.front() == ' ')
+          line.erase(0, 1);
+      } while (!line.empty());
+    }
+
+    if (font)
+      XFreeFont(display, font);
+    XFreeGC(display, gc);
+    XFlush(display);
+  }
+
   void WindowX11::processEvent(XEvent& event) {
+    if (!fallback_text_.empty() && event.xany.window == window_handle_) {
+      switch (event.type) {
+      case Expose:
+      case ConfigureNotify: {
+        if (event.type == ConfigureNotify || event.xexpose.count == 0) {
+          X11Connection::DisplayLock lock(x11_);
+          drawFallbackText();
+        }
+        if (event.type == Expose)
+          return;
+        break;
+      }
+      case ButtonPress:
+      case ButtonRelease:
+      case MotionNotify:
+      case EnterNotify:
+      case LeaveNotify:
+      case KeyPress:
+      case KeyRelease: return;
+      default: break;
+      }
+    }
     if (fixes_event_base_ >= 0 && event.type == fixes_event_base_ + 0) { // XFixesSelectionNotify
       const auto* notice = reinterpret_cast<const FixesSelectionNotify*>(&event);
       if (notice->selection == x11_->dndSelection())

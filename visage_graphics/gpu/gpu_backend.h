@@ -357,6 +357,9 @@ namespace visage::gpu {
 
     virtual bool init(const Init& init, Caps& caps) = 0;
     virtual void shutdown() = 0;
+    // Feathers: which GPUs were found and which one was picked (or why none was), as readable lines.
+    // Valid after init(), whether or not it succeeded.
+    virtual std::string deviceReport() const { return {}; }
 
     virtual bool createTexture(uint16_t idx, const TextureDesc& desc, const uint8_t* data, int pitch) = 0;
     virtual void updateTexture(uint16_t idx, int x, int y, int width, int height,

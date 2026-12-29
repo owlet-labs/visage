@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <string>
 #include <cstdint>
 #include <functional>
 
@@ -283,6 +284,9 @@ namespace visage::gpu {
   void shutdown();
   bool initialized();
   const Caps* getCaps();
+  // Feathers: the report of the last backend that had one. It outlives a failed init, so the reason
+  // a renderer could not start can still be read after the fallback replaced it.
+  const std::string& deviceReport();
   const Stats* getStats();
 
   TextureHandle createTexture2D(int width, int height, TextureFormat format, uint32_t flags = 0,

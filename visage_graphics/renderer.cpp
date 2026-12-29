@@ -78,8 +78,8 @@ namespace visage {
     };
 
     supported_ = gpu::rendererSupported(init.type) && gpu::init(init);
+    error_message_.clear();
     if (!supported_) {
-      VISAGE_ASSERT(false);
       error_message_ = std::string(gpu::rendererName(init.type)) +
                        " is required and not supported on this computer.";
       gpu::Init fallback;
@@ -95,6 +95,10 @@ namespace visage {
 #else
     float_render_targets_supported_ = renderTargetSupported(gpu::TextureFormat::RGBA16F);
 #endif
+  }
+
+  const std::string& Renderer::deviceReport() const {
+    return gpu::deviceReport();
   }
 
   void Renderer::checkInitialization() {

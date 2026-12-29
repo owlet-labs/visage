@@ -505,6 +505,15 @@ namespace visage::gpu {
     }
   }
 
+  static std::string& lastDeviceReport() {
+    static std::string report;
+    return report;
+  }
+
+  const std::string& deviceReport() {
+    return lastDeviceReport();
+  }
+
   bool init(const Init& init) {
     if (context)
       return true;
@@ -515,7 +524,10 @@ namespace visage::gpu {
 
     auto new_context = std::make_unique<Context>();
     new_context->init = init;
-    if (!backend->init(init, new_context->caps)) {
+    bool started = backend->init(init, new_context->caps);
+    if (std::string report = backend->deviceReport(); !report.empty())
+      lastDeviceReport() = std::move(report);
+    if (!started) {
       backend->shutdown();
       return false;
     }

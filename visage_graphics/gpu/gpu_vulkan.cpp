@@ -21,6 +21,7 @@
 
 #include "gpu_backend.h"
 
+#include <string>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,7 @@ namespace visage::gpu {
   X(vkDestroyInstance)                         \
   X(vkEnumeratePhysicalDevices)                \
   X(vkGetPhysicalDeviceProperties)             \
+  X(vkGetPhysicalDeviceProperties2)            \
   X(vkGetPhysicalDeviceQueueFamilyProperties)  \
   X(vkGetPhysicalDeviceMemoryProperties)       \
   X(vkGetPhysicalDeviceFormatProperties)       \
@@ -379,14 +381,31 @@ namespace visage::gpu {
 
     bool init(const Init& init, Caps& caps) override {
       init_ = init;
-      if (!loadLibrary() || !createInstance() || !selectDevice() || !createDevice())
+      report_.clear();
+      if (!loadLibrary()) {
+        report("The Vulkan library (libvulkan) could not be loaded.");
         return false;
+      }
+      if (!createInstance()) {
+        report("Vulkan could not start: no usable driver, or no support for drawing to this kind of window.");
+        return false;
+      }
+      if (!selectDevice()) {
+        report("No GPU here can be used.");
+        return false;
+      }
+      if (!createDevice()) {
+        report("The chosen GPU could not be opened.");
+        return false;
+      }
 
       createCommonObjects();
       fillCaps(caps);
       caps_ = caps;
       return true;
     }
+
+    std::string deviceReport() const override { return report_; }
 
     void shutdown() override {
       if (device_) {
@@ -961,6 +980,29 @@ namespace visage::gpu {
       return result;
     }
 
+    void report(const std::string& line) { report_ += line + "\n"; }
+
+    std::string describeDevice(VkPhysicalDevice device, const VkPhysicalDeviceProperties& properties) const {
+      const char* kind = "other";
+      switch (properties.deviceType) {
+      case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: kind = "integrated"; break;
+      case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: kind = "discrete"; break;
+      case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: kind = "virtual"; break;
+      case VK_PHYSICAL_DEVICE_TYPE_CPU: kind = "software"; break;
+      default: break;
+      }
+
+      std::string driver = "driver version " + std::to_string(properties.driverVersion);
+      if (properties.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceDriverProperties driver_properties { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+        VkPhysicalDeviceProperties2 extended { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+        extended.pNext = &driver_properties;
+        vkGetPhysicalDeviceProperties2(device, &extended);
+        driver = std::string(driver_properties.driverName) + " " + driver_properties.driverInfo;
+      }
+      return std::string(properties.deviceName) + " (" + kind + ", " + driver + ")";
+    }
+
     void log(const char* message) const {
       if (init_.log_callback)
         init_.log_callback(message);
@@ -1051,8 +1093,10 @@ namespace visage::gpu {
       info.ppEnabledExtensionNames = enabled.data();
       info.enabledLayerCount = static_cast<uint32_t>(layers.size());
       info.ppEnabledLayerNames = layers.data();
-      if (vkCreateInstance(&info, nullptr, &instance_) != VK_SUCCESS)
+      if (VkResult result = vkCreateInstance(&info, nullptr, &instance_); result != VK_SUCCESS) {
+        report("vkCreateInstance returned " + std::to_string(result));
         return false;
+      }
 
 #define VISAGE_VK_LOAD(name)                                                    \
   name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(instance_, #name)); \
@@ -1093,12 +1137,20 @@ namespace visage::gpu {
       std::vector<VkPhysicalDevice> devices(count);
       vkEnumeratePhysicalDevices(instance_, &count, devices.data());
 
+      if (devices.empty())
+        report("Vulkan lists no GPU.");
+
       int best_score = -1;
-      for (VkPhysicalDevice device : devices) {
+      int chosen = -1;
+      for (int index = 0; index < static_cast<int>(devices.size()); ++index) {
+        VkPhysicalDevice device = devices[index];
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(device, &properties);
-        if (VK_VERSION_MINOR(properties.apiVersion) < 1 && VK_VERSION_MAJOR(properties.apiVersion) <= 1)
+        const std::string name = "GPU " + std::to_string(index) + ": " + describeDevice(device, properties);
+        if (VK_VERSION_MINOR(properties.apiVersion) < 1 && VK_VERSION_MAJOR(properties.apiVersion) <= 1) {
+          report(name + ": not usable, Vulkan 1.1 is missing");
           continue;
+        }
 
         uint32_t extension_count = 0;
         vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, nullptr);
@@ -1109,8 +1161,10 @@ namespace visage::gpu {
                                             return std::strcmp(e.extensionName,
                                                                VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
                                           });
-        if (!has_swap_chain)
+        if (!has_swap_chain) {
+          report(name + ": not usable, it cannot show a window");
           continue;
+        }
 
         uint32_t family_count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(device, &family_count, nullptr);
@@ -1127,13 +1181,17 @@ namespace visage::gpu {
           if (family == UINT32_MAX || presents)
             family = i;
         }
-        if (family == UINT32_MAX)
+        if (family == UINT32_MAX) {
+          report(name + ": not usable, no graphics and compute queue");
           continue;
+        }
+        report(name + (presents ? ": can present" : ": cannot present to this display"));
 
         bool cpu = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
         int device_score = (presents ? 2 : 0) + (cpu ? 0 : 1);
         if (device_score > best_score) {
           best_score = device_score;
+          chosen = index;
           physical_device_ = device;
           queue_family_ = family;
           properties_ = properties;
@@ -1142,6 +1200,7 @@ namespace visage::gpu {
       if (physical_device_ == VK_NULL_HANDLE)
         return false;
 
+      report("Using GPU " + std::to_string(chosen));
       vkGetPhysicalDeviceMemoryProperties(physical_device_, &memory_properties_);
       return true;
     }
@@ -2413,6 +2472,7 @@ namespace visage::gpu {
     bool xlib_ = false;
     bool wayland_ = false;
     VkDebugUtilsMessengerEXT debug_messenger_ = VK_NULL_HANDLE;
+    std::string report_;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties properties_ {};
     VkPhysicalDeviceMemoryProperties memory_properties_ {};

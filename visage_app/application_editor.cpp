@@ -151,6 +151,9 @@ namespace visage {
 
     Renderer::instance().initialize(window_->initWindow(), window->globalDisplay(),
                                     window->waylandDisplay());
+    if (!Renderer::instance().supported())
+      window_->setFallbackText(Renderer::instance().errorMessage() + "\n\n" +
+                               Renderer::instance().deviceReport());
     void* frame_handle = window_->frameDecorationHandle();
     canvas_->pairToWindow(window_->graphicsHandle(), window->clientWidth(), window->clientHeight(),
                           frame_handle != nullptr);

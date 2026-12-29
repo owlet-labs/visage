@@ -177,6 +177,9 @@ namespace visage {
     virtual void* frameDecorationHandle() const { return nullptr; }
     virtual void processPluginFdEvents() { }
     virtual int posixFd() const { return -1; }
+    // Feathers: there is no renderer, so the window itself shows `text` (lines split on '\n') and takes
+    // no input: nothing under it can be seen. Only X11 implements it.
+    virtual void setFallbackText(const std::string& text) { (void)text; }
 
     virtual void show() = 0;
     virtual void showMaximized() = 0;

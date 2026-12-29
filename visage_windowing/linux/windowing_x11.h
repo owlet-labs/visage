@@ -297,6 +297,7 @@ namespace visage {
     void processEvent(XEvent& event);
 
     void* nativeHandle() const override { return (void*)window_handle_; }
+    void setFallbackText(const std::string& text) override;
 
     int resizeOperationForPosition(int x, int y) const;
     void removeWindowDecorationButtons();
@@ -352,6 +353,8 @@ namespace visage {
     ::Window parentHandle() const { return parent_handle_; }
 
     void createWindow(IBounds bounds);
+    void drawFallbackText();
+    std::string fallback_text_;
     IPoint retrieveWindowDimensions();
     void updateMonitor(int width, int height);
     template<typename F>

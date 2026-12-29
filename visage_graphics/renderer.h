@@ -47,6 +47,8 @@ namespace visage {
     const Screenshot& screenshot() const { return screenshot_; }
 
     const std::string& errorMessage() const { return error_message_; }
+    // Feathers: the GPUs found and the one in use (empty on a backend that does not report).
+    const std::string& deviceReport() const;
     bool supported() const { return supported_; }
     bool swapChainSupported() const { return swap_chain_supported_; }
     bool floatRenderTargetsSupported() const { return float_render_targets_supported_; }
